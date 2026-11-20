@@ -58,6 +58,15 @@ int read_op_load(struct list_head *ops, const char *read_op_file, struct list_he
 		read_op->partition = attr_as_unsigned(node, "physical_partition_number", &errors);
 		read_op->num_sectors = attr_as_unsigned(node, "num_partition_sectors", &errors);
 		read_op->start_sector = attr_as_string(node, "start_sector", &errors);
+		read_op->pages_per_block = attr_as_unsigned(node, "PAGES_PER_BLOCK", &errors);
+		if (xmlGetProp(node, (xmlChar *)"ecc_disabled")) {
+			read_op->ecc_disabled = attr_as_bool(node, "ecc_disabled", &errors);
+			read_op->ecc_disabled_set = true;
+		}
+		if (xmlGetProp(node, (xmlChar *)"get_spare")) {
+			read_op->get_spare = attr_as_bool(node, "get_spare", &errors);
+			read_op->get_spare_set = true;
+		}
 
 		if (errors) {
 			ux_err("errors while parsing read-type file \"%s\"\n", read_op_file);
