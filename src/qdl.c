@@ -17,6 +17,9 @@
 #include <string.h>
 #include <libxml/parser.h>
 #include <libxml/tree.h>
+#ifndef _WIN32
+#include <poll.h>
+#endif
 #include <unistd.h>
 
 #include "qdl.h"
@@ -153,12 +156,23 @@ static void qdl_session_close(struct qdl_device *qdl)
 	qdl_deinit(qdl);
 }
 
+static int node_read(struct qdl_device *qdl, void *buf, size_t len,
+		     unsigned int timeout);
+static int node_write(struct qdl_device *qdl, const void *buf, size_t len,
+		      unsigned int timeout);
+
 static int qdl_ramdump(int argc, char **argv)
 {
-	struct qdl_device *qdl;
+	struct qdl_device node_dev = {
+		.fd = -1,
+		.read = node_read,
+		.write = node_write,
+	};
+	struct qdl_device *qdl = NULL;
 	char *ramdump_path = ".";
 	char *filter = NULL;
 	char *serial = NULL;
+	const char *dev_node = NULL;
 	enum QDL_DEVICE_TYPE qdl_dev_type = QDL_DEVICE_AUTO;
 	int ret = 0;
 	int opt;
@@ -167,23 +181,28 @@ static int qdl_ramdump(int argc, char **argv)
 		{"debug", no_argument, 0, 'd'},
 		{"version", no_argument, 0, 'v'},
 		{"output", required_argument, 0, 'o'},
+		{"port", required_argument, 0, 'p'},
 		{"serial", required_argument, 0, 'S'},
 		{"backend", required_argument, 0, OPT_BACKEND},
 		{"help", no_argument, 0, 'h'},
 		{0, 0, 0, 0}
 	};
 
-	while ((opt = getopt_long(argc, argv, "dvo:S:h", options, NULL)) != -1) {
-		if (opt == 'o') {
+	while ((opt = getopt_long(argc, argv, "dvo:p:S:h", options, NULL)) != -1) {
+		switch (opt) {
+		case 'o':
 			ramdump_path = optarg;
-			continue;
+			break;
+		case 'p':
+			dev_node = optarg;
+			break;
+		default:
+			ret = qdl_common_opt(opt, &serial, &qdl_dev_type);
+			if (ret == QDL_OPT_EXIT_OK)
+				return 0;
+			if (ret == QDL_OPT_EXIT_FAIL)
+				return 1;
 		}
-
-		ret = qdl_common_opt(opt, &serial, &qdl_dev_type);
-		if (ret == QDL_OPT_EXIT_OK)
-			return 0;
-		if (ret == QDL_OPT_EXIT_FAIL)
-			return 1;
 	}
 
 	if (optind < argc)
@@ -191,6 +210,15 @@ static int qdl_ramdump(int argc, char **argv)
 
 	if (optind != argc) {
 		print_usage(stderr);
+		return 1;
+	}
+
+	/*
+	 * -p names the transport explicitly, so backend selection would be
+	 * ignored rather than honored.
+	 */
+	if (dev_node && (serial || qdl_dev_type != QDL_DEVICE_AUTO)) {
+		ux_err("--port cannot be combined with --serial or --backend\n");
 		return 1;
 	}
 
@@ -202,13 +230,28 @@ static int qdl_ramdump(int argc, char **argv)
 		return 1;
 	}
 
-	qdl = qdl_session_open(qdl_dev_type, serial);
-	if (!qdl)
-		return 1;
+	if (dev_node) {
+		if (qdl_debug)
+			print_version();
+
+		node_dev.fd = qdl_open_device_node(dev_node);
+		if (node_dev.fd < 0) {
+			ux_err("unable to open %s: %s\n", dev_node, strerror(errno));
+			return 1;
+		}
+		qdl = &node_dev;
+	} else {
+		qdl = qdl_session_open(qdl_dev_type, serial);
+		if (!qdl)
+			return 1;
+	}
 
 	ret = sahara_run(qdl, NULL, ramdump_path, filter) < 0 ? 1 : 0;
 
-	qdl_session_close(qdl);
+	if (dev_node)
+		close(node_dev.fd);
+	else
+		qdl_session_close(qdl);
 
 	return ret;
 }
@@ -282,21 +325,53 @@ static int qdl_reset_run(struct qdl_device *qdl)
  * Firehose programmer is involved and nothing is written to storage.
  *
  * Two transports are available. A kernel-provided Sahara device node (such as
- * /dev/mhi0_QAIC_SAHARA) is selected with -p and driven with plain
- * read()/write() through the raw-fd hooks below. When -p is omitted the same
- * backends the other subcommands use are allocated instead, so an EDL device
- * on the USB bus can be kickstarted directly.
+ * /dev/mhi0_QAIC_SAHARA) is selected with -p and driven with raw-fd hooks
+ * below. When -p is omitted the same backends the other subcommands use are
+ * allocated instead, so an EDL device on the USB bus can be kickstarted
+ * directly.
  */
-static int ks_read(struct qdl_device *qdl, void *buf, size_t len,
-		   unsigned int timeout __unused)
+static int node_read(struct qdl_device *qdl, void *buf, size_t len,
+		     unsigned int timeout)
 {
-	return read(qdl->fd, buf, len);
+	ssize_t n;
+#ifndef _WIN32
+	struct pollfd pfd = {
+		.fd = qdl->fd,
+		.events = POLLIN,
+	};
+	int ret;
+
+	ret = poll(&pfd, 1, timeout);
+	if (ret < 0)
+		return -errno;
+	if (!ret)
+		return -ETIMEDOUT;
+#endif
+
+	n = read(qdl->fd, buf, len);
+	if (n < 0)
+		return -errno;
+
+	return n;
 }
 
-static int ks_write(struct qdl_device *qdl, const void *buf, size_t len,
-		    unsigned int timeout __unused)
+static int node_write(struct qdl_device *qdl, const void *buf, size_t len,
+		      unsigned int timeout __unused)
 {
-	return write(qdl->fd, buf, len);
+	const char *ptr = buf;
+	size_t off = 0;
+	ssize_t n;
+
+	while (off < len) {
+		n = write(qdl->fd, ptr + off, len - off);
+		if (n < 0)
+			return -errno;
+		if (!n)
+			return -EIO;
+		off += n;
+	}
+
+	return off;
 }
 
 /**
@@ -334,8 +409,8 @@ static int qdl_ks(int argc, char **argv)
 	struct sahara_image mappings[MAPPING_SZ] = {};
 	struct qdl_device node_dev = {
 		.fd = -1,
-		.read = ks_read,
-		.write = ks_write,
+		.read = node_read,
+		.write = node_write,
 	};
 	enum QDL_DEVICE_TYPE qdl_dev_type = QDL_DEVICE_AUTO;
 	struct qdl_device *qdl = NULL;

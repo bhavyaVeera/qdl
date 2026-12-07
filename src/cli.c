@@ -34,7 +34,7 @@ void print_usage(FILE *out)
 	fprintf(out, "       %s list\n", ux_progname());
 	fprintf(out, "       %s chipinfo\n", ux_progname());
 	fprintf(out, "       %s reset\n", ux_progname());
-	fprintf(out, "       %s ramdump [--debug] [-o <ramdump-path>] [<segment-filter>,...]\n", ux_progname());
+	fprintf(out, "       %s ramdump [--debug] [-p <sahara-dev-node> | --serial=T] [-o <ramdump-path>] [<segment-filter>,...]\n", ux_progname());
 	fprintf(out, "       %s ks [-p <sahara-dev-node> | --serial=T] -s <id:file-path>...\n", ux_progname());
 	fprintf(out, "       %s flash (<flashmap>[::specifier] | <contents>[::<specifier>])\n", ux_progname());
 	fprintf(out, "       %s create-zip <zipfile> <contents>[::<specifier>]\n", ux_progname());
@@ -76,8 +76,8 @@ void print_usage(FILE *out)
 	fprintf(out, "          \t\tnumber S, the number of sectors to follow L, or partition by \"name\"\n");
 	usage_opt(out, " ", "<ramdump-path>", "\t\tpath where ramdump should stored");
 	usage_opt(out, " ", "<segment-filter>", "\toptional glob-pattern to select which segments to ramdump");
-	usage_opt(out, " ", "<sahara-dev-node>", "\tSahara device node, e.g. /dev/mhi0_QAIC_SAHARA (ks);");
-	fprintf(out, "                 \tomit to use the selected device backend (ks)\n");
+	usage_opt(out, " ", "<sahara-dev-node>", "\tSahara device node, e.g. /dev/mhi0_QAIC_SAHARA (ks, ramdump);");
+	fprintf(out, "                 \tomit to use the selected device backend (ks, ramdump)\n");
 	usage_opt(out, " ", "<id:file-path>", "\t\tmap a Sahara image id to a host file, repeatable (ks)");
 	usage_opt(out, " ", "<flashmap>", "\tflashmap JSON file, or ZIP archive with flashmap.json");
 	usage_opt(out, " ", "<contents>", "\tcontents XML file");

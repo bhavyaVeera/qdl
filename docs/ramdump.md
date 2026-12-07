@@ -16,6 +16,16 @@ Use `qdl ramdump` on the host to collect the dump:
 qdl ramdump -o ./ramdump
 ```
 
+If a kernel driver exposes the crash-mode Sahara endpoint as a device node,
+provide it with `-p`:
+
+```bash
+qdl ramdump -p /dev/mhi0_QAIC_SAHARA -o ./ramdump
+```
+
+Because `-p` names the transport outright, it cannot be combined with
+`--serial` or `--backend`.
+
 Each offered memory segment is written to a separate file under
 `./ramdump`. To collect only specific segments, pass a comma-separated
 filter:
